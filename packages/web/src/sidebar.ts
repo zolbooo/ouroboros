@@ -300,6 +300,17 @@ export function setRoleAgents(role: Role, content: HTMLElement | null) {
 	syncCurrentPick();
 }
 
+/** A session's status dot: idle, working (the secondary agent's colour when only it works), or waiting for peers. */
+function sessionDot(x: SessionSummary): HTMLElement {
+	const dot = el("span", `${s.dot}${x.busy ? ` ${s.busy}` : ""}${x.busy && x.peerWait ? ` ${s.peerWait}` : ""}`);
+	dot.setAttribute("aria-hidden", "true");
+	if (x.busy && x.busyPrimary === false) dot.dataset.secondary = "";
+	return dot;
+}
+
+/** What a busy session's dot means, for screen readers. */
+const busyNote = (x: SessionSummary) => el("span", s.srOnly, x.peerWait ? " (waiting for other sessions)" : " (working)");
+
 /** One session's entry. */
 function sessionItem(x: SessionSummary, current: string | undefined, index: number): HTMLLIElement {
 	const li = el("li", s.item);
@@ -309,17 +320,14 @@ function sessionItem(x: SessionSummary, current: string | undefined, index: numb
 	pick.type = "button";
 	pick.title = name;
 	if (x.id === current) pick.setAttribute("aria-current", "true");
-	const dot = el("span", `${s.dot}${x.busy ? ` ${s.busy}` : ""}${x.busy && x.peerWait ? ` ${s.peerWait}` : ""}`);
-	dot.setAttribute("aria-hidden", "true");
-	if (x.busy && x.busyPrimary === false) dot.dataset.secondary = "";
-	pick.append(dot, el("span", s.name, name));
+	pick.append(sessionDot(x), el("span", s.name, name));
 	if (x.tasks) {
 		const n = el("span", s.tasks, String(x.tasks));
 		n.title = `${x.tasks} background task${x.tasks === 1 ? "" : "s"} running`;
 		n.setAttribute("aria-label", n.title);
 		pick.append(n);
 	}
-	if (x.busy) pick.append(el("span", s.srOnly, x.peerWait ? " (waiting for other sessions)" : " (working)"));
+	if (x.busy) pick.append(busyNote(x));
 	if (index < 9) {
 		const key = el("kbd", s.key, String(index + 1));
 		key.setAttribute("aria-hidden", "true");
@@ -338,6 +346,22 @@ function sessionItem(x: SessionSummary, current: string | undefined, index: numb
 	});
 	row.append(pick, sessionMenu(x, name));
 	if (x.id === current) li.append(agents);
+	return li;
+}
+
+/** The placeholder entry for the lone blank session on show (see isBlankOnly): no menu, no hotkey. Clicking it leaves
+ *  a page covering the panes, as clicking the current session does. */
+function blankItem(x: SessionSummary): HTMLLIElement {
+	const li = el("li", s.item);
+	const row = li.appendChild(el("div", s.row));
+	const pick = row.appendChild(el("button", s.pick));
+	pick.type = "button";
+	pick.setAttribute("aria-current", "true");
+	pick.append(sessionDot(x), el("span", s.name, "New session"));
+	if (x.busy) pick.append(busyNote(x));
+	pick.addEventListener("click", () => {
+		if (onPickSession()) closeDrawer();
+	});
 	return li;
 }
 
@@ -397,7 +421,8 @@ export function newSession(cwd?: string, start?: string | { draft: string }, loo
 	return sent;
 }
 
-/** A lone untitled session with nothing in it yet (what closing the last session leaves): listed as no sessions. */
+/** A lone untitled session with nothing in it yet (a fresh launch, or what closing the last session leaves): not listed
+ *  as a session, only as a "New session" placeholder under its folder (blankItem). */
 const isBlankOnly = (xs: SessionSummary[]) => xs.length === 1 && !!xs[0]!.empty && !xs[0]!.title;
 
 /** Drag data type of a dragged folder group (not "Files", so attachment drops and guardPageDrops ignore it). */
@@ -523,7 +548,8 @@ export function renderSessions(next: SessionSummary[], nextRoot?: string, folder
 	for (const f of folders ?? []) seenFolders.add(f);
 	for (const x of next) seenFolders.add(x.cwd);
 	folderButton.hidden = root === undefined;
-	const groups = groupSessions(isBlankOnly(next) ? [] : next, root, seenFolders);
+	const blank = isBlankOnly(next);
+	const groups = groupSessions(blank ? [] : next, root, seenFolders);
 	// Display order, for the neighbour to fall back to when the shown session is closed.
 	const ordered = groups.flatMap((g) => g.sessions);
 	const at = ordered.findIndex((x) => x.id === current);
@@ -555,7 +581,8 @@ export function renderSessions(next: SessionSummary[], nextRoot?: string, folder
 			add.title = g.label ? `New session in ${g.label}` : "New session";
 			add.setAttribute("aria-label", add.title);
 			// The hotkey starts a session in the folder of the one on show (else the root): this button's, when it is that folder.
-			if (root === undefined || relativeTo(g.cwd, shown?.cwd ?? root) === "") {
+			const here = root === undefined || relativeTo(g.cwd, shown?.cwd ?? root) === "";
+			if (here) {
 				add.setAttribute("aria-keyshortcuts", KEYS.newShortcut);
 				add.title += ` (${KEYS.newShortcut.replace("Control", "Ctrl")})`;
 			}
@@ -574,6 +601,8 @@ export function renderSessions(next: SessionSummary[], nextRoot?: string, folder
 				});
 			}
 			if (g.sessions.length) li.appendChild(el("ul", s.groupList)).append(...g.sessions.map(item));
+			// The lone blank session isn't listed: a placeholder under its folder says where it runs.
+			else if (blank && here && shown) li.appendChild(el("ul", s.groupList)).append(blankItem(shown));
 			return li;
 		}),
 	);
