@@ -23,7 +23,9 @@ export interface ManagedSession {
 export type SessionBuilder = (id: string, peers: () => string | undefined, cwd?: string, fork?: SessionFork, owner?: Principal) => Session;
 
 /** removed carries the closed session's cwd, since the session is no longer in the manager when it is emitted. */
-export type ManagerEvent = { type: "added" | "changed"; id: string; owner?: string } | { type: "removed"; id: string; cwd: string; owner?: string };
+export type ManagerEvent = { type: "added" | "changed"; id: string; owner?: string } | { type: "removed"; id: string; cwd: string; owner?: string } | { type: "reordered"; owner?: string };
+
+const trim = (p: string) => (p.length > 1 ? p.replace(/\/+$/, "") : p);
 
 export class SessionManager {
 	private entries = new Map<string, ManagedSession & { unsub: () => void }>();
@@ -81,11 +83,29 @@ export class SessionManager {
 		return entry;
 	}
 
-	/** The folders (absolute paths) that have had a session, oldest first. Closing sessions never removes one. With a
+	/** The folders (absolute paths) that have had a session, in the user's order (oldest first until reorderFolders). Closing sessions never removes one. With a
 	 *  principal: only the folders their sessions used. Without: every folder (the unowned ones first). */
 	folders(principal?: Principal): string[] {
 		if (principal !== undefined) return [...(this.ownerFolders.get(principal) ?? [])];
 		return [...new Set([...this.seenFolders, ...[...this.ownerFolders.values()].flatMap((f) => [...f])])];
+	}
+
+	/** Moves the folders in `order` (as folders() lists them; trailing slashes ignored) to the front of the principal's
+	 *  list (the unowned one without), in that order; the rest keep their order after them. Unknown paths are ignored.
+	 *  Emits "reordered" when the order changed. */
+	reorderFolders(order: string[], principal?: Principal): void {
+		const set = principal === undefined ? this.seenFolders : this.ownerFolders.get(principal);
+		if (!set?.size) return;
+		const byKey = new Map([...set].map((f) => [trim(f), f]));
+		// The root always has a group in the sidebar, so it can be placed even before a session has run there.
+		if (this.root !== undefined && !byKey.has(trim(this.root)) && order.some((p) => typeof p === "string" && trim(p) === trim(this.root!))) byKey.set(trim(this.root), this.root);
+		const first = [...new Set(order.filter((p) => typeof p === "string").map(trim))].filter((k) => byKey.has(k)).map((k) => byKey.get(k)!);
+		const next = [...first, ...[...set].filter((f) => !first.includes(f))];
+		const before = [...set];
+		if (next.length === before.length && next.every((f, i) => f === before[i])) return;
+		set.clear();
+		for (const f of next) set.add(f);
+		this.emit({ type: "reordered", owner: principal });
 	}
 
 	/** The owner of session `id`, if it has one (undefined too for an unknown id). */
@@ -324,7 +344,7 @@ export class SessionManager {
 	private emit(e: ManagerEvent) {
 		for (const fn of this.listeners) fn(e);
 		// A new session starts idle, so only changes and removals can end a wait.
-		if (e.type !== "added") this.recheckWaits();
+		if (e.type === "changed" || e.type === "removed") this.recheckWaits();
 	}
 }
 

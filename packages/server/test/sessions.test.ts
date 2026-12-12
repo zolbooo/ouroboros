@@ -255,6 +255,52 @@ test("folders: seeded in order, then recorded by first appearance, and kept afte
 	}
 });
 
+test("reorderFolders: given folders first, unknown ignored, the rest kept, no event when unchanged", () => {
+	const root = mkdtempSync(join(tmpdir(), "sessions-folders-"));
+	for (const d of ["a", "b", "c"]) mkdirSync(join(root, d));
+	try {
+		const wm = folderManager(root, [root, join(root, "a"), join(root, "b"), join(root, "c")]);
+		const events: string[] = [];
+		wm.subscribe((e) => events.push(e.type));
+		wm.reorderFolders([`${join(root, "c")}/`, join(root, "nope"), join(root, "a")]);
+		expect(wm.folders()).toEqual([join(root, "c"), join(root, "a"), root, join(root, "b")]);
+		expect(events).toEqual(["reordered"]);
+		wm.reorderFolders([join(root, "c"), join(root, "a")]);
+		wm.reorderFolders([]);
+		wm.reorderFolders(["/nowhere"]);
+		expect(events).toEqual(["reordered"]);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("reorderFolders: owned folders are reordered per principal", () => {
+	const root = mkdtempSync(join(tmpdir(), "sessions-folders-"));
+	for (const d of ["a", "b"]) mkdirSync(join(root, d));
+	try {
+		const wm = folderManager(root);
+		for (const who of ["ann", "bob"]) {
+			wm.create("a", who);
+			wm.create("b", who);
+		}
+		const events: unknown[] = [];
+		wm.subscribe((e) => events.push(e));
+		wm.reorderFolders([join(root, "b")], "ann");
+		expect(wm.folders("ann")).toEqual([join(root, "b"), join(root, "a")]);
+		expect(wm.folders("bob")).toEqual([join(root, "a"), join(root, "b")]);
+		expect(events).toEqual([{ type: "reordered", owner: "ann" }]);
+		wm.reorderFolders([join(root, "a")], "nobody");
+		wm.reorderFolders([root], "nobody");
+		expect(events).toHaveLength(1);
+		expect(wm.folders("nobody")).toEqual([]);
+		// The root has a sidebar group without a session there, so it can be placed too.
+		wm.reorderFolders([join(root, "a"), root], "bob");
+		expect(wm.folders("bob")).toEqual([join(root, "a"), root, join(root, "b")]);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
 test("folders: seeds drop missing and out-of-root entries and normalise duplicates", () => {
 	const root = mkdtempSync(join(tmpdir(), "sessions-folders-"));
 	const outside = mkdtempSync(join(tmpdir(), "sessions-outside-"));
@@ -388,7 +434,7 @@ test("closing a session while it waits for peers emits no change for it after it
 	const wait = m.waitForPeers("a", ["b"], 5000, new AbortController().signal);
 	await Bun.sleep(10);
 	const events: string[] = [];
-	m.subscribe((e) => e.id === "a" && events.push(e.type));
+	m.subscribe((e) => "id" in e && e.id === "a" && events.push(e.type));
 	await m.close("a");
 	expect((await wait).ended).toBe("aborted");
 	expect(events).toEqual(["removed"]);

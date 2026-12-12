@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FeedbackStore } from "../src/feedback.ts";
@@ -503,5 +503,39 @@ test("/event-image: a ref saved in a store shared by all sessions is not served 
 		}
 	} finally {
 		rmSync(idir, { recursive: true, force: true });
+	}
+});
+
+test("reorderFolders: the new order goes to the user's own clients only; a malformed one is rejected", async () => {
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "ouro-folders-")));
+	for (const d of ["a", "b"]) mkdirSync(join(root, d));
+	let n = 0;
+	const m = new SessionManager((_id, _peers, cwd) => newSession(cwd ?? root), () => `f${++n}`, root);
+	for (const who of ["alice", "bob"]) {
+		m.create("a", who);
+		m.create("b", who);
+	}
+	const t = launch({ sessions: m });
+	try {
+		const a = await t.open("alice");
+		const a2 = await t.open("alice");
+		const b = await t.open("bob");
+		for (const c of [a, a2, b]) await c.waitFor((x) => x.type === "sessions");
+		const order = [join(root, "b"), join(root, "a")];
+		a.send({ type: "reorderFolders", folders: order });
+		const same = (x: any) => x.type === "sessions" && JSON.stringify(x.folders) === JSON.stringify(order);
+		expect(await a.waitFor(same)).toBeTruthy();
+		expect(await a2.waitFor(same)).toBeTruthy();
+		await Bun.sleep(30);
+		expect(b.msgs.filter((x) => x.type === "sessions").every((x) => x.folders[0] === join(root, "a"))).toBe(true);
+		expect(m.folders("bob")).toEqual([join(root, "a"), join(root, "b")]);
+		a.send({ type: "reorderFolders", folders: "b" });
+		a.send({ type: "reorderFolders", folders: [1] });
+		for (let i = 0; i < 100 && a.msgs.filter((x) => x.type === "rejected").length < 2; i++) await Bun.sleep(10);
+		expect(a.msgs.filter((x) => x.type === "rejected" && x.message === "folders must be an array of strings.")).toHaveLength(2);
+		for (const c of [a, a2, b]) c.sock.close();
+	} finally {
+		t.srv.stop();
+		rmSync(root, { recursive: true, force: true });
 	}
 });

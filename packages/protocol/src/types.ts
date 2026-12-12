@@ -570,6 +570,10 @@ export type ClientMessage = { id?: string } & (
 	| { type: "listDirs"; path?: string }
 	/** Close a session, including the one this client shows; closing the last one opens a fresh one in its directory. */
 	| { type: "closeSession"; id: string }
+	/** Reorder the sidebar's folders: `folders` in their new order (absolute paths, as in the sessions message's `folders`).
+	 *  Unknown ones are ignored; listed folders left out keep their relative order after the given ones. Every client of
+	 *  the user gets the updated sessions message. */
+	| { type: "reorderFolders"; folders: string[] }
 	/** Stop a running background task (by its task event id) of the role's running turn. With message, then send it
 	 *  to the role's main agent (mid-turn, like steer) behind a note naming the stopped task (e.g. a subagent). */
 	| { type: "stopTask"; role: Role; taskId: string; message?: string }
@@ -656,7 +660,7 @@ export type SessionWaiting = { kind: "question" } | { kind: "permission"; detail
 /** One session in the sidebar list: { type: "sessions", sessions, root?, folders? } is broadcast to every client on connect and
  *  whenever a session is added, removed, retitled or starts or stops working. root is present when the server has a
  *  workspace root (sessions can then run in directories inside it). folders, present with root, lists the folders that
- *  have had a session in this workspace (absolute paths, oldest first), including ones from a resumed workspace, so the
+ *  have had a session in this workspace (absolute paths, in the user's order: oldest first by default), including ones from a resumed workspace, so the
  *  sidebar can keep showing a folder after its last session is closed. */
 export interface SessionSummary {
 	id: string;

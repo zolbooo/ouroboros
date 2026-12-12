@@ -295,6 +295,7 @@ sessions.subscribe((e) => {
 	// file (skipped while no session has started) is updated at once. Before the server is up, the launch's own
 	// sessions are still being added; the workspace file is written once it is.
 	if (e.type === "added" && serverAddress) saveWorkspaceFile();
+	if (e.type === "reordered") saveWorkspaceFile();
 	if (e.type === "removed") {
 		safeSave(() => stores.get(e.id)?.flushHistory());
 		// A session the user closed is no longer part of the workspace.

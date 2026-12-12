@@ -513,6 +513,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 	const unsubs = [
 		sessions.subscribe((e) => {
 			if (e.type === "added") attach(e.id);
+			// The id-less "reordered" only republishes the folder order below.
 			if (e.type === "removed") {
 				attached.get(e.id)?.();
 				attached.delete(e.id);
@@ -654,6 +655,10 @@ async function handle(ctx: HandleContext, ws: Bun.ServerWebSocket<WsData>, m: Cl
 		const { id: newId, session: s } = sessions.create(m.cwd, principal);
 		reply({ type: "sessionCreated", id: newId });
 		return firstMessage(s, m);
+	}
+	if (m.type === "reorderFolders") {
+		if (!Array.isArray(m.folders) || m.folders.some((f) => typeof f !== "string")) throw new Error("folders must be an array of strings.");
+		return sessions.reorderFolders(m.folders, principal);
 	}
 	if (m.type === "listDirs") {
 		if (m.path !== undefined && typeof m.path !== "string") throw new Error("path must be a string.");
