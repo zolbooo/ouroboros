@@ -1,5 +1,5 @@
 // Left sidebar: the sessions this server runs, under one heading per folder (the launch directory, the root, always
-// shows); each heading's "+" starts a session there. Click one to switch to it; "Open folder…" starts one elsewhere.
+// shows); each heading's "+" starts a session there, and dragging a heading (or Alt+Up/Down on its "+") reorders the folders. Click one to switch to it; "Open folder…" starts one elsewhere.
 // Under the session on show it lists the latest turn's subagents of each agent (see transcript.ts).
 // On wide screens it can be collapsed (remembered per browser); on narrow ones it is a drawer.
 
@@ -248,6 +248,7 @@ export function initSidebar(opts: { onOpenUpdate: () => void; onPickSession: () 
 		if (root !== undefined) openFolderDialog(root);
 	});
 	list = el("ul", s.list);
+	initFolderDrops();
 	nav.append(folderButton, list, (versionLabel = el("p", s.version, `Ouroboros v${version}`)), updatePill);
 	document.addEventListener("pointerdown", (e) => {
 		if (openMenu && !openMenu.menu.parentElement!.contains(e.target as Node)) closeMenu();
@@ -399,7 +400,119 @@ export function newSession(cwd?: string, start?: string | { draft: string }, loo
 /** A lone untitled session with nothing in it yet (what closing the last session leaves): listed as no sessions. */
 const isBlankOnly = (xs: SessionSummary[]) => xs.length === 1 && !!xs[0]!.empty && !xs[0]!.title;
 
+/** Drag data type of a dragged folder group (not "Files", so attachment drops and guardPageDrops ignore it). */
+const FOLDER_DRAG = "application/x-ouroboros-folder";
+/** The arguments of the last render, to render again after a local reorder. */
+let last: Parameters<typeof renderSessions> | undefined;
+/** The cwd of the group being dragged; renders wait until the drag ends (replacing the list would detach its source). */
+let dragging: string | undefined;
+let renderHeld = false;
+/** The folders (cwds) in display order, as last rendered. */
+let groupCwds: string[] = [];
+
+/** The folder order with `cwd`'s group inserted before the group at `at` (groupCwds.length: at the end), or undefined
+ *  when that leaves the order as it is. */
+function reordered(cwd: string, at: number): string[] | undefined {
+	const from = groupCwds.indexOf(cwd);
+	if (from < 0 || at < 0 || at > groupCwds.length || at === from || at === from + 1) return undefined;
+	const order = groupCwds.filter((c) => c !== cwd);
+	order.splice(at > from ? at - 1 : at, 0, cwd);
+	return order;
+}
+
+/** Shows folder `order` at once and tells the server. */
+function applyOrder(order: string[]) {
+	seenFolders.clear();
+	for (const c of order) seenFolders.add(c);
+	send({ type: "reorderFolders", folders: order });
+	if (last) renderSessions(last[0], last[1]);
+}
+
+/** Where a folder dropped at `y` goes: before the group whose middle is below it (the gaps between groups count too). */
+function dropIndex(y: number): number {
+	const groups = [...list.children] as HTMLElement[];
+	const i = groups.findIndex((g) => {
+		const r = g.getBoundingClientRect();
+		return y < r.top + r.height / 2;
+	});
+	return i < 0 ? groups.length : i;
+}
+
+const clearDrop = () => {
+	for (const x of list.querySelectorAll(`.${s.dropBefore}, .${s.dropAfter}`)) x.classList.remove(s.dropBefore!, s.dropAfter!);
+};
+
+/** Ends a drag: clears its marks and shows any render held back during it. */
+function endDrag() {
+	dragging = undefined;
+	clearDrop();
+	list.querySelector(`.${s.dragging}`)?.classList.remove(s.dragging!);
+	if (renderHeld && last) {
+		renderHeld = false;
+		renderSessions(...last);
+	}
+}
+
+/** Whether `e` carries a folder group being dragged here. */
+const isFolderDrag = (e: DragEvent) => dragging !== undefined && !!e.dataTransfer?.types.includes(FOLDER_DRAG);
+
+/** Drag-and-drop of folder groups over the whole list, so drops in the gaps between groups land too. */
+function initFolderDrops() {
+	list.addEventListener("dragover", (e) => {
+		if (!isFolderDrag(e)) return;
+		e.preventDefault();
+		e.dataTransfer!.dropEffect = "move";
+		const at = dropIndex(e.clientY);
+		clearDrop();
+		if (!reordered(dragging!, at)) return;
+		const groups = list.children;
+		if (at < groups.length) groups[at]!.classList.add(s.dropBefore!);
+		else groups[groups.length - 1]?.classList.add(s.dropAfter!);
+	});
+	list.addEventListener("dragleave", (e) => {
+		if (!list.contains(e.relatedTarget as Node | null)) clearDrop();
+	});
+	list.addEventListener("drop", (e) => {
+		if (!isFolderDrag(e)) return;
+		e.preventDefault();
+		const from = dragging!;
+		const at = dropIndex(e.clientY);
+		const target = groupCwds[at];
+		// Render what arrived during the drag first, so the move applies to the latest folders.
+		endDrag();
+		const order = reordered(from, target === undefined ? groupCwds.length : groupCwds.indexOf(target));
+		if (order) applyOrder(order);
+	});
+}
+
+/** Wires dragging `head` (the heading row of the group in `li`) to reorder it among the groups. */
+function makeDraggable(li: HTMLElement, head: HTMLElement, cwd: string) {
+	head.classList.add(s.grab!);
+	head.draggable = true;
+	let fromButton = false;
+	head.addEventListener("pointerdown", (e) => {
+		fromButton = !!(e.target as HTMLElement).closest("button");
+	});
+	head.addEventListener("dragstart", (e) => {
+		if (fromButton || !e.dataTransfer) return e.preventDefault();
+		dragging = cwd;
+		e.dataTransfer.setData(FOLDER_DRAG, cwd);
+		e.dataTransfer.effectAllowed = "move";
+		e.dataTransfer.setDragImage(head, 8, 8);
+		li.classList.add(s.dragging!);
+	});
+	// Not fired after a drop that already ended the drag (dragging is cleared then).
+	head.addEventListener("dragend", () => {
+		if (dragging !== undefined) endDrag();
+	});
+}
+
 export function renderSessions(next: SessionSummary[], nextRoot?: string, folders?: string[]) {
+	last = [next, nextRoot, folders];
+	if (dragging !== undefined) {
+		renderHeld = true;
+		return;
+	}
 	// The session on show was closed elsewhere: move to the first one.
 	if (sessionId && next.length && !next.some((x) => x.id === sessionId)) return switchSession(next[0]!.id);
 	// The session shown: the one in the URL (known to be listed by now), else the server's default (the first).
@@ -423,6 +536,11 @@ export function renderSessions(next: SessionSummary[], nextRoot?: string, folder
 	const item = (x: SessionSummary) => sessionItem(x, current, index++);
 	closeMenu();
 	loneHeading = undefined;
+	groupCwds = groups.map((g) => g.cwd);
+	const reorderable = root !== undefined && groups.length >= 2;
+	// The folder whose "+" has focus keeps it across the re-render (after a move, or an update from the server).
+	const active = document.activeElement;
+	const focusCwd = active instanceof HTMLElement && list.contains(active) && active.classList.contains(s.groupAdd!) ? active.dataset.cwd : undefined;
 	// Each folder (or, without a root, the server's one directory, under setSessionGroupLabel's heading) gets a heading with a "+" to start a session there.
 	list.replaceChildren(
 		...groups.map((g) => {
@@ -443,11 +561,24 @@ export function renderSessions(next: SessionSummary[], nextRoot?: string, folder
 			}
 			add.append(icon("plus"));
 			add.addEventListener("click", () => newSession(g.cwd));
+			if (reorderable) {
+				makeDraggable(li, head, g.cwd);
+				add.dataset.cwd = g.cwd;
+				add.title += " (drag the heading or press Alt+Up/Down to move)";
+				add.addEventListener("keydown", (e) => {
+					if (!e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
+					e.preventDefault();
+					const i = groupCwds.indexOf(g.cwd);
+					const order = reordered(g.cwd, e.key === "ArrowUp" ? i - 1 : i + 2);
+					if (order) applyOrder(order);
+				});
+			}
 			if (g.sessions.length) li.appendChild(el("ul", s.groupList)).append(...g.sessions.map(item));
 			return li;
 		}),
 	);
 	syncCurrentPick();
+	if (focusCwd !== undefined) for (const b of list.querySelectorAll<HTMLElement>(`.${s.groupAdd}`)) if (b.dataset.cwd === focusCwd) b.focus();
 }
 
 /** Shows the launcher's full version (with commit and "(dev)" marker) in place of the package version. */

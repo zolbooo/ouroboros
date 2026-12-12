@@ -53,4 +53,10 @@ describe("groupSessions", () => {
 		expect(groups.map((x) => x.cwd)).toEqual(["/r", "/r/x", "/r/y"]);
 		expect(ids(groups)).toEqual([[], [], ["b"]]);
 	});
+
+	test("a root in the known folders takes its place there, trailing slash or not", () => {
+		const groups = groupSessions([session("a", "/r/z")], root, ["/r/b", "/r/", "/r/a"]);
+		expect(groups.map((x) => x.cwd)).toEqual(["/r/b", "/r/", "/r/a", "/r/z"]);
+		expect(ids(groups)).toEqual([[], [], [], ["a"]]);
+	});
 });

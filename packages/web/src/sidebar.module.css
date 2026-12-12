@@ -19,6 +19,12 @@
 .groupHead { display: flex; align-items: center; gap: 4px; padding-right: 4px; }
 .groupLabel { flex: 1; min-width: 0; margin: 0; padding: 2px 6px; font-size: 11px; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .groupAdd { flex: none; padding: 3px; border-radius: 6px; color: var(--muted); display: grid; place-items: center; }
+.grab { cursor: grab; }
+.group { position: relative; }
+.dragging { opacity: 0.4; }
+.dropBefore::before, .dropAfter::after { content: ""; position: absolute; left: 0; right: 0; height: 2px; border-radius: 1px; background: var(--accent); pointer-events: none; }
+.dropBefore::before { top: -6px; }
+.dropAfter::after { bottom: -6px; }
 .groupList { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .item { display: flex; flex-direction: column; min-width: 0; }
 /* The row is the hover/current container, so the "⋯" button sits inside the highlight. */
