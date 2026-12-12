@@ -6,6 +6,8 @@ export interface WebConfigOptions {
 	root: string;
 	/** Where the build goes, relative to root (or absolute); default "dist". */
 	outDir?: string;
+	/** Static files copied to the build as is (manifest, icons); default `public` under root. */
+	publicDir?: string;
 }
 
 /** Vite configuration for a page built on the web UI. No inline scripts, so the server's CSP stays strict. */

@@ -10,7 +10,7 @@ import { isUnknownTypeRejection, showOutdated } from "./outdated.ts";
 import { renderRemote } from "./remote.ts";
 import { $, ensureShell } from "./dom.ts";
 import { bindDrafts, restoreDrafts, seedDraft, syncDrafts } from "./drafts.ts";
-import { type CustomMessage, dispatchCustom, notifyConnection, notifyState, observeMessage, placeComposerButtons } from "./extend.ts";
+import { bindLeaveSettings, type CustomMessage, dispatchCustom, notifyConnection, notifyState, observeMessage, placeComposerButtons } from "./extend.ts";
 import { initNotify, notifyActive, notifySessions } from "./notify.ts";
 import { renderFeedback, syncDiscuss } from "./feedback.ts";
 import { createPanes, focusPrimaryPane, panes, primaryPane, renderPanes, syncPanes } from "./panes.ts";
@@ -18,8 +18,6 @@ import { enableSettings, initSettings, leaveSettings, openSettings, renderSettin
 import { closeDrawer, initSidebar, renderSessions, setUpdateBadge, setVersion } from "./sidebar.ts";
 import { dropPendingDraft, dropRejectedDraft, takeCreatedDraft } from "./newSessionDraft.ts";
 import { APP_NAME, primaryRole, type ServerMessage, store } from "./store.ts";
-import { setCommandRunner } from "./markdown.ts";
-import { handleTerminalMessage, initTerminal, runInTerminal, syncTerminalCwd, terminalConnected, terminalDisconnected } from "./terminal.ts";
 import { createTaskTitle } from "./taskTitle.ts";
 import { renderUpdate } from "./update.ts";
 import { badgeLabel } from "./updateText.ts";
@@ -34,7 +32,6 @@ function renderState(animateTitle = true) {
 	if (!state) return;
 	showTitle(state.title ?? taskTitle.current, animateTitle);
 	$("cwd").textContent = state.cwd;
-	syncTerminalCwd(state.cwd);
 	$("cwd").title = `Working directory${state.yolo ? " (permission prompts are off)" : ""}`;
 }
 
@@ -187,10 +184,6 @@ function handle(m: ServerMessage, replaying = false): boolean {
 			renderSessions(m.sessions, m.root, m.folders);
 			syncDiscuss();
 			break;
-		case "termData":
-		case "termExit":
-			handleTerminalMessage(m);
-			break;
 		case "dirs":
 			// The reply to a listDirs request; its promise (extend.ts request) consumes it.
 			break;
@@ -246,8 +239,7 @@ if (navigator.maxTouchPoints > 0) {
 }
 initSidebar({ onOpenUpdate: openSettings, onPickSession: leaveSettings });
 initSettings({ onOpen: closeDrawer, onReturn: focusPrimaryPane });
-initTerminal({ onShow: leaveSettings });
-setCommandRunner((cmd, submit) => void runInTerminal(cmd, submit));
+bindLeaveSettings(leaveSettings);
 renderState();
 initNotify();
 
@@ -270,14 +262,12 @@ if (token) {
 			// A live server sends the remote message right after; without it the badge from before is stale.
 			renderRemote(undefined);
 			send({ type: "listModels" });
-			terminalConnected();
 			notifyConnection(true);
 			notifyActive(true);
 		},
 		close: () => {
 			dropPendingDraft();
 			renderState();
-			terminalDisconnected();
 			notifyConnection(false);
 		},
 	});

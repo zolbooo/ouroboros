@@ -9,7 +9,6 @@ import type { WorkspacePrefsStore } from "./persist.ts";
 import type { Session } from "./session.ts";
 import { SessionManager, type Principal } from "./sessions.ts";
 import { parseNtfyToken, parseNtfyUrl, type SettingsStore } from "./settings.ts";
-import { TerminalManager, isTerminalReply } from "./terminal.ts";
 import type { WakeLock } from "./wakelock.ts";
 import type { RemoteControl } from "./tailscale.ts";
 import type { Updater } from "./update.ts";
@@ -110,8 +109,54 @@ export interface ServerOptions<M extends { type: string } = CustomMessage> {
 	 *  whenever `updater`'s status changes, e.g. a binary that restarts only into a downloaded update. `onRestart` still
 	 *  makes the final call (it can reject). */
 	canRestart?: () => boolean;
-	/** argv of the terminal's shell instead of $SHELL -l (tests). */
-	terminalShell?: string[];
+	/** Extensions to add to the server (e.g. the terminal): each is called once, now, and handles the client messages the
+	 *  server doesn't know. */
+	extensions?: ServerExtension[];
+}
+
+/** An extension of the server: called once by startServer with the host, returns its handlers. */
+export type ServerExtension = (host: ExtensionHost) => ExtensionHandlers;
+
+/** What the server gives an extension. */
+export interface ExtensionHost {
+	sessions: SessionManager;
+	/** Sends a message to the clients subscribed to the extension topic (see ExtensionClient.subscribe). Topics are
+	 *  the extension's own: they cannot collide with the server's session, user or global topics. */
+	publish(topic: string, msg: unknown): void;
+}
+
+/** What an extension reacts to; all optional. */
+export interface ExtensionHandlers {
+	/** A client message the server doesn't know, before the app's `onMessage`; return true when handled. Called synchronously
+	 *  (messages of one client reach it in order); a throw is the client's `rejected` reply. */
+	onMessage?(m: { type: string; [key: string]: unknown }, client: ExtensionClient): boolean;
+	/** A client connected (its socket opened). */
+	onConnect?(client: ExtensionClient): void;
+	/** A client's socket closed. */
+	onDisconnect?(client: ExtensionClient): void;
+	/** A session was removed. */
+	onSessionRemoved?(e: { id: string; owner?: Principal; cwd: string }): void;
+	/** The server stopped. */
+	stop?(): void;
+}
+
+/** One client socket, the same object for the socket's whole life. */
+export interface ExtensionClient {
+	/** The session the client shows now (it changes when the client switches session). */
+	readonly sessionId: string;
+	readonly session: Session;
+	/** The session's owner (undefined without users). */
+	readonly owner: Principal | undefined;
+	/** The authenticated user of this client. */
+	readonly principal: Principal | undefined;
+	send(msg: unknown): void;
+	/** Replies to the message being handled: an object reply without its own `id` gets the request's `id` added. */
+	reply(msg: unknown): void;
+	subscribe(topic: string): void;
+	unsubscribe(topic: string): void;
+	isSubscribed(topic: string): boolean;
+	/** Sends to the topic's subscribers other than this client. */
+	publish(topic: string, msg: unknown): void;
 }
 
 /** What an `onMessage` handler gets besides the message. */
@@ -140,10 +185,8 @@ const topic = (id: string) => `session:${id}`;
 const GLOBAL_TOPIC = "global";
 /** What only one user's clients get: their sessions list, settings and feedback. */
 const userTopic = (p: Principal) => `user:${p}`;
-/** The key of a terminal: shared by everyone in a directory, or per owner when sessions have owners. */
-const termKey = (owner: Principal | undefined, cwd: string) => (owner === undefined ? cwd : `${owner}\0${cwd}`);
-/** Clients attached to a session's terminal (termOpen), as opposed to those merely showing the session. */
-const termTopic = (cwd: string) => `term:${cwd}`;
+/** An extension's topic, namespaced away from the server's own. */
+const extTopic = (t: string) => `ext:${t}`;
 
 /** A remote hostname, lowercased. It goes into the CSP header, so only a plain DNS name is accepted. */
 function checkRemoteHost(hostname: string) {
@@ -163,7 +206,7 @@ function readIndex(path: string): string | undefined {
 	}
 }
 
-export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, authenticate, onFirstSession, settingsFor, feedbackFor, settings, wakeLock, feedback, workspacePrefs, webDir, appName: givenAppName, onMessage, onConnect, updater, remote, remoteControl, onEnableRemote: givenEnableRemote, onDisableRemote: givenDisableRemote, onRestart, canRestart, version, terminalShell }: ServerOptions<M>) {
+export function startServer<M extends { type: string } = CustomMessage>({ sessions: given, session: single, port, host = randomLocalhost(), token = crypto.randomUUID(), onFirstConnect, authenticate, onFirstSession, settingsFor, feedbackFor, settings, wakeLock, feedback, workspacePrefs, webDir, appName: givenAppName, onMessage, onConnect, updater, remote, remoteControl, onEnableRemote: givenEnableRemote, onDisableRemote: givenDisableRemote, onRestart, canRestart, version, extensions = [] }: ServerOptions<M>) {
 	/** Blank counts as unset, as it does for the page (which falls back to "Ouroboros" for an empty <title>). */
 	const appName = givenAppName?.trim() || undefined;
 	// Vite's index.html names content-hashed assets, so it changes with every build that changes anything. The page is read from
@@ -253,15 +296,29 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 		return p;
 	};
 
-	const terminals = new TerminalManager({
-		data: (key, data) => server.publish(termTopic(key), JSON.stringify({ type: "termData", data })),
-		exit: (key, code, signal) => server.publish(termTopic(key), JSON.stringify({ type: "termExit", code, ...(signal && { signal }) })),
-	}, terminalShell);
-
-	/** Every attached xterm answers a program's terminal query, but the program wants one reply: per cwd, only the socket that last
-	 *  opened/restarted the terminal or sent it input may send replies. Others' reply-only input is dropped. A responder that
-	 *  detaches or closes is forgotten, and the next attached socket to send anything (a reply included) takes over. */
-	const responders = new Map<string, Bun.ServerWebSocket<WsData>>();
+	/** The extensions' handlers (filled once the server exists) and the per-socket client objects they get. */
+	const exts: ExtensionHandlers[] = [];
+	const extClients = new WeakMap<Bun.ServerWebSocket<WsData>, ExtensionClient & { reqId?: string }>();
+	const extClient = (ws: Bun.ServerWebSocket<WsData>) => {
+		let c = extClients.get(ws);
+		if (!c) {
+			const send = (msg: unknown) => ws.send(JSON.stringify(msg));
+			c = {
+				get sessionId() { return ws.data.id; },
+				get session() { return sessions.get(ws.data.id, ws.data.principal).session; },
+				get owner() { return sessions.ownerOf(ws.data.id); },
+				get principal() { return ws.data.principal; },
+				send,
+				reply: (msg) => send(withId(msg, c?.reqId)),
+				subscribe: (t) => void ws.subscribe(extTopic(t)),
+				unsubscribe: (t) => void ws.unsubscribe(extTopic(t)),
+				isSubscribed: (t) => ws.isSubscribed(extTopic(t)),
+				publish: (t, msg) => void ws.publish(extTopic(t), JSON.stringify(msg)),
+			};
+			extClients.set(ws, c);
+		}
+		return c;
+	};
 	/** Open sockets; ntfy notifications are only sent while none of them is active (a page in the foreground notifies itself). */
 	const sockets = new Set<Bun.ServerWebSocket<WsData>>();
 	/** Whether a page is active: one of `owner`'s, or any when the session has no owner. */
@@ -377,6 +434,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 				if (fm) ws.send(fm);
 				if (remoteLive) ws.send(remoteMsg());
 				if (updater) ws.send(JSON.stringify({ type: "update", status: updater.get() }));
+				for (const x of exts) x.onConnect?.(extClient(ws));
 				onConnect?.((msg) => ws.send(JSON.stringify(msg)), { sessionId: id, session, ...(principal !== undefined && { principal }) });
 				ws.subscribe(topic(id));
 				ws.subscribe(GLOBAL_TOPIC);
@@ -395,7 +453,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 			},
 			close(ws) {
 				sockets.delete(ws);
-				for (const [key, r] of responders) if (r === ws) responders.delete(key);
+				for (const x of exts) x.onDisconnect?.(extClient(ws));
 			},
 			message(ws, raw) {
 				const send = (msg: unknown) => ws.send(JSON.stringify(msg));
@@ -477,7 +535,8 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 		const u = remoteLive ? remoteUrl() : undefined;
 		return u && (id ? `${u}&session=${encodeURIComponent(id)}` : u);
 	};
-	const handleCtx: HandleContext = { sessions, terminals, responders, settingsOf, clickUrl, appName: appName ?? "Ouroboros", feedbackOf, workspacePrefs, onMessage, onEnableRemote, onDisableRemote, requestRestart, installUpdate, checkUpdate };
+	for (const ext of extensions) exts.push(ext({ sessions, publish: (t, msg) => void server.publish(extTopic(t), JSON.stringify(msg)) }));
+	const handleCtx: HandleContext = { sessions, exts, extClient, settingsOf, clickUrl, appName: appName ?? "Ouroboros", feedbackOf, workspacePrefs, onMessage, onEnableRemote, onDisableRemote, requestRestart, installUpdate, checkUpdate };
 	/** Publishes a phone notification (ntfy) for events the page would notify about (notify.ts), unless a page is active. */
 	const notifyPhone = (id: string, session: Session, e: SessionEvent) => {
 		try {
@@ -517,12 +576,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 			if (e.type === "removed") {
 				attached.get(e.id)?.();
 				attached.delete(e.id);
-				// Sessions of one owner in one directory share a terminal: it ends with the last of them.
-				if (!sessions.all().some((s) => s.owner === e.owner && s.session.cwd === e.cwd)) {
-					const key = termKey(e.owner, e.cwd);
-					terminals.dispose(key);
-					responders.delete(key);
-				}
+				for (const x of exts) x.onSessionRemoved?.({ id: e.id, owner: e.owner, cwd: e.cwd });
 			}
 			// Owned sessions' changes go to their owner; unowned ones to everyone, unless every client is a user.
 			if (e.owner !== undefined) server.publish(userTopic(e.owner), sessionsMsg(e.owner));
@@ -587,7 +641,7 @@ export function startServer<M extends { type: string } = CustomMessage>({ sessio
 			userOffs.length = 0;
 			for (const off of attached.values()) off();
 			attached.clear();
-			terminals.disposeAll();
+			for (const x of exts) x.stop?.();
 			server.stop(true);
 		},
 	};
@@ -607,8 +661,8 @@ const firstMessage = (s: Session, m: { prompt?: string; loop?: boolean }) =>
 /** What the message handler needs from the server: set up once per server. `appName` is the name to show, never blank. */
 interface HandleContext {
 	sessions: SessionManager;
-	terminals: TerminalManager;
-	responders: Map<string, Bun.ServerWebSocket<WsData>>;
+	exts: ExtensionHandlers[];
+	extClient: (ws: Bun.ServerWebSocket<WsData>) => ExtensionClient & { reqId?: string };
 	settingsOf: (principal?: Principal) => SettingsStore | undefined;
 	clickUrl: () => string | undefined;
 	appName: string;
@@ -622,9 +676,9 @@ interface HandleContext {
 	checkUpdate: (() => Promise<void>) | undefined;
 }
 
-/** `ws`: the client's socket, which terminal messages subscribe to the session's terminal output. */
+/** `ws`: the client's socket. */
 async function handle(ctx: HandleContext, ws: Bun.ServerWebSocket<WsData>, m: ClientMessage, reply: (msg: unknown) => void, reqId: string | undefined): Promise<void> {
-	const { sessions, terminals, responders, settingsOf, clickUrl, appName, feedbackOf, workspacePrefs, onMessage, onEnableRemote, onDisableRemote, requestRestart, installUpdate, checkUpdate } = ctx;
+	const { sessions, exts, extClient, settingsOf, clickUrl, appName, feedbackOf, workspacePrefs, onMessage, onEnableRemote, onDisableRemote, requestRestart, installUpdate, checkUpdate } = ctx;
 	if (!m || typeof m !== "object") throw new Error("Expected a JSON object message.");
 	const id = ws.data.id;
 	const principal = ws.data.principal;
@@ -681,8 +735,6 @@ async function handle(ctx: HandleContext, ws: Bun.ServerWebSocket<WsData>, m: Cl
 	const entry = sessions.get(id, principal);
 	if (entry.id !== id) throw new Error("This session was closed; reload the page.");
 	const session = entry.session;
-	// The session's owner, not the connection's principal: disposal (on "removed") keys by the owner too.
-	const key = termKey(entry.owner, session.cwd);
 	switch (m.type) {
 		case "forkSession": {
 			if (m.prompt !== undefined && typeof m.prompt !== "string") throw new Error("prompt must be a string.");
@@ -774,38 +826,6 @@ async function handle(ctx: HandleContext, ws: Bun.ServerWebSocket<WsData>, m: Cl
 			return session.resolveOutstanding(m.role, m.id, m.answered);
 		case "question":
 			return session.answerQuestion(String(m.id), parseAnswers(m.answers));
-		// The terminal cases stay synchronous, so a termKill or termRestart and the termOpen or termInput right after it run in order.
-		// The terminal belongs to the working directory (and the user, with principals), shared by every session in it.
-		case "termOpen": {
-			const scrollback = terminals.open(session.cwd, m.cols, m.rows, key);
-			ws.subscribe(termTopic(key));
-			responders.set(key, ws);
-			return reply({ type: "termData", data: scrollback, reset: true });
-		}
-		case "termRestart": {
-			terminals.restart(session.cwd, m.cols, m.rows, key);
-			ws.subscribe(termTopic(key));
-			responders.set(key, ws);
-			// ws.publish skips the sender, who gets the reset as the reply: once each.
-			const reset = { type: "termData", data: "", reset: true };
-			ws.publish(termTopic(key), JSON.stringify(reset));
-			return reply(reset);
-		}
-		case "termDetach":
-			if (responders.get(key) === ws) responders.delete(key);
-			return void ws.unsubscribe(termTopic(key));
-		case "termInput": {
-			const r = responders.get(key);
-			if (r && r !== ws && typeof m.data === "string" && isTerminalReply(m.data)) return;
-			terminals.input(key, m.data);
-			// Real input, or a reply while no one else answers: this socket answers from now on (if it shows the terminal).
-			if (ws.isSubscribed(termTopic(key))) responders.set(key, ws);
-			return;
-		}
-		case "termResize":
-			return terminals.resize(key, m.cols, m.rows);
-		case "termKill":
-			return terminals.kill(key);
 		case "restart":
 			if (requestRestart) return requestRestart(reply);
 		// Without onRestart, onMessage may still handle it.
@@ -814,6 +834,12 @@ async function handle(ctx: HandleContext, ws: Bun.ServerWebSocket<WsData>, m: Cl
 			const type = (m as { type?: unknown }).type;
 			if (checkUpdate && type === "checkUpdate") return checkUpdate();
 			if (installUpdate && type === "installUpdate") return installUpdate();
+			// Synchronous up to here, so an extension sees one client's messages in order.
+			if (typeof type === "string" && exts.length) {
+				const client = extClient(ws);
+				client.reqId = reqId;
+				for (const x of exts) if (x.onMessage?.(m as never, client)) return;
+			}
 			if (typeof type === "string" && onMessage && (await onMessage(m as never, {
 						sessionId: id,
 						session,

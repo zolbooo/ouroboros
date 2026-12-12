@@ -151,7 +151,7 @@ summary > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 /* header: title, status, working directory */
 /* The column after the sidebar; at 640px and below the sidebar is a fixed drawer, so the panes take the whole row. */
 #panes { grid-column: 2; grid-row: 2; }
-/* The sidebar runs the full height; the terminal panel (terminal.ts) docks under the panes only. */
+/* The sidebar runs the full height; a terminal panel (the opt-in ouroboros-terminal package, id "terminal") docks under the panes only. */
 #sessions { grid-row: 2 / -1; }
 #terminal { grid-column: 2; grid-row: 3; }
 #top { grid-column: 1 / -1; display: flex; align-items: center; gap: 16px; padding: 10px 20px; border-bottom: 1px solid var(--line); min-width: 0; }

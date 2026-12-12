@@ -2,7 +2,7 @@
 // Needs NPM_CONFIG_TOKEN (a token with write:packages) and an ~/.npmrc that uses it; `--dry-run` is passed to bun publish.
 
 const REGISTRY = "https://npm.pkg.github.com";
-const PACKAGES = ["protocol", "server", "acp", "web"];
+const PACKAGES = ["protocol", "server", "acp", "web", "terminal"];
 
 const root = `${import.meta.dir}/..`;
 const dryRun = Bun.argv.includes("--dry-run");

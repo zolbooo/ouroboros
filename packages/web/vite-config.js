@@ -14,9 +14,10 @@ import { defineConfig } from "vite";
  * @param {import("./vite-config.d.ts").WebConfigOptions} options
  * @returns {import("vite").UserConfig}
  */
-export function defineWebConfig({ root, outDir = "dist" }) {
+export function defineWebConfig({ root, outDir = "dist", publicDir }) {
 	return defineConfig({
 		root,
+		...(publicDir === undefined ? {} : { publicDir }),
 		css: {
 			// *.module.css files are scoped per component; short hashed names in the build.
 			modules: { generateScopedName: process.env.NODE_ENV === "production" ? "_[hash:base64:6]" : "[name]_[local]_[hash:base64:4]" },

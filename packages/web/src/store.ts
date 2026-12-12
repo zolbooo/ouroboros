@@ -1,6 +1,6 @@
 // Shared client state: what the server last told us, plus persisted UI preferences.
 
-import { type BackendKind, type BtwEvent, type DirListing, type ModelInfo, type NtfyTestedMessage, type Role, ROLES, type SessionEvent, type SessionState, type Settings, type SessionSummary, type TerminalMessage } from "@get-ouroboros/ouroboros-protocol";
+import { type BackendKind, type BtwEvent, type DirListing, type ModelInfo, type NtfyTestedMessage, type Role, ROLES, type SessionEvent, type SessionState, type Settings, type SessionSummary } from "@get-ouroboros/ouroboros-protocol";
 import type { FeedbackMessage } from "./feedback.ts";
 import type { SettingsMessage } from "./settings.ts";
 import type { UpdateMessage } from "./update.ts";
@@ -33,8 +33,7 @@ export type ServerMessage =
 	| SettingsMessage
 	| UpdateMessage
 	| FeedbackMessage
-	| NtfyTestedMessage
-	| TerminalMessage;
+	| NtfyTestedMessage;
 
 export const store = {
 	state: null as SessionState | null,

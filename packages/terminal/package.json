@@ -1,0 +1,37 @@
+{
+  "name": "@get-ouroboros/ouroboros-terminal",
+  "version": "0.1.1",
+  "description": "Opt-in terminal for Ouroboros: a per-directory shell on the server and an xterm panel in the web UI",
+  "license": "Apache-2.0",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/get-ouroboros/ouroboros.git",
+    "directory": "packages/terminal"
+  },
+  "homepage": "https://github.com/get-ouroboros/ouroboros#readme",
+  "bugs": {
+    "url": "https://github.com/get-ouroboros/ouroboros/issues"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "exports": {
+    "./server": "./src/server.ts",
+    "./web": "./src/web/index.ts",
+    "./protocol": "./src/protocol.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "engines": {
+    "bun": ">=1.4"
+  },
+  "dependencies": {
+    "@get-ouroboros/ouroboros-protocol": "workspace:*",
+    "@get-ouroboros/ouroboros-server": "workspace:*",
+    "@get-ouroboros/ouroboros-web": "workspace:*",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0"
+  }
+}

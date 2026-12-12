@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { isClearKey, isToggleKey } from "../src/terminalKeys.ts";
+import { isClearKey, isToggleKey } from "../../src/web/terminalKeys.ts";
 
 type Mods = Partial<Record<"metaKey" | "altKey" | "shiftKey" | "ctrlKey" | "isComposing", boolean>>;
 const press = (key: string, code: string, mods: Mods = {}) => ({ key, code, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, isComposing: false, ...mods });

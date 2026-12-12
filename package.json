@@ -8,14 +8,15 @@
     "packages/*"
   ],
   "scripts": {
-    "build": "bun run --cwd packages/web build",
+    "build": "bun run --cwd packages/web build && bun run build:app",
+    "build:app": "vite build --config web/vite.config.ts",
     "compile": "bun run build && bun scripts/compile-entry.ts && bun build --compile --minify build/entry.ts --outfile dist/ouroboros --define \"OUROBOROS_COMMIT=$(bun scripts/commit.ts)\"",
-    "dev:web": "bun run --cwd packages/web dev",
+    "dev:web": "vite build --config web/vite.config.ts --watch",
     "test": "bun test",
     "prestart": "bun run build",
     "start": "bun src/index.ts",
     "install-dev": "bun scripts/install-dev.ts",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p packages/web",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p packages/web && tsc --noEmit -p web",
     "version:set": "bun scripts/set-version.ts",
     "publish:packages": "bun scripts/publish-packages.ts",
     "lint": "oxlint",
@@ -32,12 +33,15 @@
     "@anthropic-ai/claude-agent-sdk": "^0.3.341",
     "@get-ouroboros/ouroboros-acp": "workspace:*",
     "@get-ouroboros/ouroboros-server": "workspace:*",
+    "@get-ouroboros/ouroboros-terminal": "workspace:*",
+    "@get-ouroboros/ouroboros-terminal": "workspace:*",
     "@get-ouroboros/ouroboros-web": "workspace:*"
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",
     "oxlint": "^1.97.0",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
   },
   "bin": {
     "ouroboros": "src/index.ts"

@@ -1,6 +1,7 @@
 // Extension points for a fork's entry file: handlers for extra (or observers of known) server messages, observers of the session state,
 // the connection, custom client messages, and side panels opened from a header button.
-// Register before (or right after) importing "./main.ts":
+// Register before (or right after) importing "./main.ts": handlers and panels work in either order, so an opt-in
+// plugin package (such as ouroboros-terminal) can be imported from the entry file before or after main.ts.
 //
 //   import { addPanel, onServerMessage, onState, request, sendCustom } from "@get-ouroboros/ouroboros-web/src/extend.ts";
 //   import "@get-ouroboros/ouroboros-web/src/main.ts";
@@ -50,6 +51,28 @@ export function bindSessionGroupLabel(onChange?: (label: string) => void): strin
 }
 
 export { isOnline, send, sessionId, switchSession } from "./connection.ts";
+
+/**
+ * Sets what a markdown code block's Run and Paste buttons do (the shell blocks of agent replies): `run(command, submit)`
+ * puts the command somewhere (such as a terminal) and, when `submit`, runs it. Without a runner (the default) no buttons
+ * are shown; pass undefined to take them away again.
+ */
+export { type CommandRunner, setCommandRunner } from "./markdown.ts";
+
+let leaveSettingsHook: (() => boolean) | undefined;
+
+/** For main.ts: the function that closes the settings page. */
+export function bindLeaveSettings(leave: () => boolean) {
+	leaveSettingsHook = leave;
+}
+
+/**
+ * Brings the main view (panes) back when the settings page covers it, for a panel or view of your own that the user
+ * just asked for. Returns whether the settings page was open.
+ */
+export function leaveSettings(): boolean {
+	return leaveSettingsHook?.() ?? false;
+}
 
 /** Any server or client message: an object with a `type`. Interfaces need no index signature. */
 export type CustomMessage = { type: string };

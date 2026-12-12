@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { LocalEcho, MAX_QUEUE, PREDICTION_TTL, visibleText } from "../src/localEcho.ts";
+import { LocalEcho, MAX_QUEUE, PREDICTION_TTL, visibleText } from "../../src/web/localEcho.ts";
 
 const on = (now = 0) => ({ online: true, normalBuffer: true, session: "A", now });
 const off = { online: false, normalBuffer: true, session: "A", now: 0 };

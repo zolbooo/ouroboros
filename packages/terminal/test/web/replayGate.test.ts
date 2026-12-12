@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ReplayGate } from "../src/replayGate.ts";
+import { ReplayGate } from "../../src/web/replayGate.ts";
 
 /** A fake xterm: write() queues, flush() parses in FIFO order and emits a reply per query in the data, like onData. */
 function fake(gate: ReplayGate) {

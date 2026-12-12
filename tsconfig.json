@@ -19,6 +19,8 @@
     "packages/acp/src",
     "packages/acp/test",
     "packages/server/test",
+    "packages/terminal/src/*.ts",
+    "packages/terminal/test",
     "packages/web/index.ts"
   ]
 }

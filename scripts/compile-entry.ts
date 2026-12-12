@@ -4,5 +4,5 @@
 import { writeCompileEntry } from "@get-ouroboros/ouroboros-server/compile-entry";
 
 const root = `${import.meta.dir}/..`;
-const files = await writeCompileEntry({ entry: `${root}/src/index.ts`, webDir: `${root}/packages/web/dist`, outFile: `${root}/build/entry.ts` });
+const files = await writeCompileEntry({ entry: `${root}/src/index.ts`, webDir: `${root}/build/web`, outFile: `${root}/build/entry.ts` });
 console.log(`build/entry.ts: embedded ${files.length} web files`);

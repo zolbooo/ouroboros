@@ -6,7 +6,7 @@ export * from "@get-ouroboros/ouroboros-protocol";
 export { Session, FINISH_PROMPTS, CONTINUE_TURN_NOTE, formatAnswers, type BackendFactory, type RoleOption, type SessionFork, type SessionOptions } from "./session.ts";
 export { resolveWorkspace } from "./workspace.ts";
 export { SessionManager, type ManagedSession, type Principal, type ManagerEvent, type SessionBuilder } from "./sessions.ts";
-export { startServer, isServerAddress, isValidPort, type ServerAddress, MAX_MESSAGE_BYTES, type CustomMessage, type ServerOptions, type MessageContext } from "./server.ts";
+export { startServer, isServerAddress, isValidPort, type ServerAddress, MAX_MESSAGE_BYTES, type CustomMessage, type ServerOptions, type MessageContext, type ServerExtension, type ExtensionHost, type ExtensionHandlers, type ExtensionClient } from "./server.ts";
 export { createBackend, parseModelSpec, type BackendConstructor, type BackendRegistry } from "./backends/index.ts";
 export { ClaudeBackend, taskNoteFor, type ClaudeBackendOptions } from "./backends/claude.ts";
 export {

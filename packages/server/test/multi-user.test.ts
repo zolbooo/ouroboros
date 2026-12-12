@@ -437,53 +437,6 @@ test("ntfy uses the owner's settings, and another user's active page does not su
 	}
 });
 
-test("terminals are per user: separate shells in one cwd, and closing disposes only the owner's", async () => {
-	const other = realpathSync(mkdtempSync(join(tmpdir(), "ouro-multi-term-")));
-	try {
-		const { manager: m } = managerWith((cwd) => newSession(cwd));
-		const a1 = m.create(undefined, "alice");
-		const a2 = m.add("alice-other", undefined, other, undefined, "alice");
-		const b1 = m.create(undefined, "bob");
-		const t = launch({ sessions: m, terminalShell: ["/bin/sh"] });
-		try {
-			const a = await t.open("alice", a1.id);
-			const b = await t.open("bob", b1.id);
-			a.send({ type: "termOpen", cols: 80, rows: 24 });
-			b.send({ type: "termOpen", cols: 80, rows: 24 });
-			await a.waitFor((x) => x.type === "termData" && x.reset);
-			await b.waitFor((x) => x.type === "termData" && x.reset);
-			a.send({ type: "termInput", data: "echo amark$((20+22))\n" });
-			b.send({ type: "termInput", data: "echo bmark$((20+23))\n" });
-			expect(await a.waitText("amark42")).toBe(true);
-			expect(await b.waitText("bmark43")).toBe(true);
-			expect(a.text()).not.toContain("bmark43");
-			expect(b.text()).not.toContain("amark42");
-			// alice closes her only session in /tmp (she keeps one elsewhere): her shell goes, bob's stays
-			a.send({ type: "closeSession", id: a1.id });
-			await a.waitFor((x) => x.type === "sessions" && x.sessions.length === 1);
-			expect(m.list("alice").map((s) => s.id)).toEqual([a2.id]);
-			b.send({ type: "termInput", data: "echo bagain$((20+24))\n" });
-			expect(await b.waitText("bagain44")).toBe(true);
-			const a3 = await t.open("alice", a2.id);
-			a3.send({ type: "newSession" });
-			const { id } = await a3.waitFor((x) => x.type === "sessionCreated");
-			const a4 = await t.open("alice", id);
-			a4.send({ type: "termOpen", cols: 80, rows: 24 });
-			const replay = await a4.waitFor((x) => x.type === "termData" && x.reset);
-			expect(replay.data).not.toContain("amark42");
-			// bob's shell still has its history
-			const b2 = await t.open("bob", b1.id);
-			b2.send({ type: "termOpen", cols: 80, rows: 24 });
-			expect((await b2.waitFor((x) => x.type === "termData" && x.reset)).data).toContain("bmark43");
-			for (const c of [a, b, a3, a4, b2]) c.sock.close();
-		} finally {
-			t.srv.stop();
-		}
-	} finally {
-		rmSync(other, { recursive: true, force: true });
-	}
-});
-
 test("/event-image: a ref saved in a store shared by all sessions is not served to another user", async () => {
 	const idir = mkdtempSync(join(tmpdir(), "ouro-multi-evimg-"));
 	try {

@@ -1,17 +1,21 @@
 // The terminal panel: a shell in the session's working directory (shared by the sessions in it), docked below the panes. The shell lives on the
 // server (it keeps running while the panel is hidden and across reloads); this is just a view onto it through xterm.
 
-import type { TerminalMessage } from "@get-ouroboros/ouroboros-protocol";
+import type { TerminalClientMessage, TerminalMessage } from "../protocol.ts";
 import type { FitAddon } from "@xterm/addon-fit";
 import type { Terminal } from "@xterm/xterm";
-import { flash, isOnline, send, sessionId } from "./connection.ts";
-import { $, el, icon, ui } from "./dom.ts";
-import { primaryPane } from "./panes.ts";
-import { pref, storageKey } from "./store.ts";
+import { flash } from "@get-ouroboros/ouroboros-web/src/connection.ts";
+import { $, el, ensureShell, icon, ui } from "@get-ouroboros/ouroboros-web/src/dom.ts";
+import { isOnline, send as sendMessage, sessionId } from "@get-ouroboros/ouroboros-web/src/extend.ts";
+import { primaryPane } from "@get-ouroboros/ouroboros-web/src/panes.ts";
+import { pref, storageKey } from "@get-ouroboros/ouroboros-web/src/store.ts";
 import { LocalEcho, PREDICTION_TTL } from "./localEcho.ts";
 import { ReplayGate } from "./replayGate.ts";
 import s from "./terminal.module.css";
 import { isClearKey, isToggleKey } from "./terminalKeys.ts";
+
+/** The web package types `send` for its own client messages; the terminal's are this package's. */
+const send = (m: TerminalClientMessage) => sendMessage(m as never);
 
 const replay = new ReplayGate();
 const openPref = pref("ouroboros.terminal", "closed", ["open", "closed"]);
@@ -324,9 +328,11 @@ function initResize(handle: HTMLElement) {
 	});
 }
 
-/** Builds the panel and the header button; restores the last open/closed state. */
+/** Builds the panel and the header button, once; restores the last open/closed state. */
 /** `onShow`: the user opened or toggled the terminal; leaves a page covering it, returning whether there was one. */
 export function initTerminal(opts: { onShow: () => boolean }) {
+	if (panel) return;
+	ensureShell();
 	// Over a page that hides the terminal, the toggle shows it (open) rather than closing it unseen.
 	const toggleOpen = () => {
 		if (!opts.onShow()) void setOpen(!isOpen);

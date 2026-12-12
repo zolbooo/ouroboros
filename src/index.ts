@@ -38,13 +38,16 @@ import {
 	trackChoices,
 	qrCode,
 } from "@get-ouroboros/ouroboros-server";
-import { webDir } from "@get-ouroboros/ouroboros-web";
+import { terminalExtension } from "@get-ouroboros/ouroboros-terminal/server";
 import { join } from "node:path";
 import { ACP_BACKENDS } from "@get-ouroboros/ouroboros-acp";
 import { formatHelp, formatRemote, formatRunning, type Keys, printBanner, printError, printResumeCommand, printStatus, printWarning } from "./banner.ts";
 import { CliError, HELP, implementerFrom, parseCli, relaunchArgs, relaunchCommand, type CliConfig } from "./cli.ts";
 import { keyPresses } from "./keys.ts";
 import { isCompiled, PACKAGE_VERSION, REPO, VERSION } from "./version.ts";
+
+/** The app's page (web/, built by `bun run build`), which the server serves. */
+const webDir = `${import.meta.dir}/../build/web`;
 
 function fail(msg: string): never {
 	printError(msg);
@@ -363,6 +366,7 @@ const isPortTaken = (e: unknown) => (e as { code?: string }).code === "EADDRINUS
 const serve = (p: number) =>
 	startServer({
 		sessions,
+		extensions: [terminalExtension()],
 		version: VERSION,
 		port: p,
 		host: cfg.server?.host,
@@ -542,7 +546,7 @@ function rebuildWeb() {
 		printStatus("Rebuilding the web UI…");
 		let out: string, err: string, code: number;
 		try {
-			const build = Bun.spawn([process.execPath, "run", "build"], { cwd: `${import.meta.dir}/..`, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+			const build = Bun.spawn([process.execPath, "run", "build:app"], { cwd: `${import.meta.dir}/..`, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
 			[out, err, code] = await Promise.all([new Response(build.stdout).text(), new Response(build.stderr).text(), build.exited]);
 		} catch (e) {
 			throw new Error(`couldn't run the build: ${(e as Error).message}`, { cause: e });

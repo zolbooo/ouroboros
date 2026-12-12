@@ -1,7 +1,7 @@
 // Assets embedded by the single-file build (`bun run compile`). Undefined when running from source.
 
 export interface CompiledAssets {
-	/** packages/web/dist path (e.g. "index.html", "assets/index-abc.js") -> embedded $bunfs path. */
+	/** Web build path (e.g. "index.html", "assets/index-abc.js") -> embedded $bunfs path. */
 	web: Record<string, string>;
 	/** Extracts the embedded Claude Code CLI to a real path and returns it. */
 	claudeBin: () => string;

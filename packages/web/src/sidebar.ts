@@ -185,7 +185,7 @@ function initSessionHotkeys() {
 			if (pick === "hide") return hide();
 			if (pick === "new") {
 				hide();
-				// In the terminal the keys are the shell's (Ctrl+N is the next history line there).
+				// In an xterm terminal (the opt-in terminal package) the keys are the shell's (Ctrl+N is the next history line there).
 				if (document.activeElement?.closest(".xterm")) return;
 				ev.preventDefault();
 				ev.stopPropagation();
